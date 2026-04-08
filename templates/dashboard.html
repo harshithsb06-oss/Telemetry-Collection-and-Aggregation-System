@@ -383,6 +383,22 @@
                 <div><span class="value" id="avg-memory">0%</span></div>
             </div>
             <div class="summary-card">
+                <h3>Min CPU Usage</h3>
+                <div><span class="value" id="min-cpu">0%</span></div>
+            </div>
+            <div class="summary-card">
+                <h3>Max CPU Usage</h3>
+                <div><span class="value" id="max-cpu">0%</span></div>
+            </div>
+            <div class="summary-card">
+                <h3>Min Memory Usage</h3>
+                <div><span class="value" id="min-memory">0%</span></div>
+            </div>
+            <div class="summary-card">
+                <h3>Max Memory Usage</h3>
+                <div><span class="value" id="max-memory">0%</span></div>
+            </div>
+            <div class="summary-card">
                 <h3>Last Update</h3>
                 <div style="font-size: 14px; margin-top: 5px;"><span id="last-update">--:--:--</span></div>
             </div>
@@ -571,6 +587,10 @@
                 document.getElementById('loss-rate').textContent = data.summary.loss_rate;
                 document.getElementById('avg-cpu').textContent = data.summary.avg_cpu;
                 document.getElementById('avg-memory').textContent = data.summary.avg_memory;
+                document.getElementById('min-cpu').textContent = data.summary.min_cpu || '0%';
+                document.getElementById('max-cpu').textContent = data.summary.max_cpu || '0%';
+                document.getElementById('min-memory').textContent = data.summary.min_memory || '0%';
+                document.getElementById('max-memory').textContent = data.summary.max_memory || '0%';
                 document.getElementById('last-update').textContent = formatTime(data.timestamp);
                 
                 // Store all clients and apply filters

@@ -1,0 +1,11 @@
+[
+  {
+    "timestamp": "2026-03-28T22:20:16.578624",
+    "num_clients": 5,
+    "packet_rate": 10,
+    "duration": 30,
+    "packet_loss": 0,
+    "total_expected_packets": 1500,
+    "status": "interrupted"
+  }
+]

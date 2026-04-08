@@ -12,6 +12,50 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta
 import socket
 import struct
+import argparse
+import importlib
+
+
+def create_dashboard_socket(host, port, use_dtls=False, certfile=None, keyfile=None, cafile=None):
+    """Create UDP or DTLS socket for telemetry ingestion."""
+    udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    if not use_dtls:
+        udp_socket.bind((host, port))
+        return udp_socket
+
+    if not certfile or not keyfile:
+        udp_socket.close()
+        raise RuntimeError("DTLS mode requires --certfile and --keyfile.")
+
+    try:
+        dtls_module = importlib.import_module('dtls')
+        do_patch = dtls_module.do_patch
+        do_patch()
+        import ssl
+    except Exception as exc:
+        udp_socket.close()
+        raise RuntimeError(
+            "DTLS backend failed to load. Install a Python-3-compatible DTLS package for your environment."
+        ) from exc
+
+    protocol = getattr(ssl, 'PROTOCOL_DTLSv1_2', getattr(ssl, 'PROTOCOL_DTLS', None))
+    if protocol is None:
+        udp_socket.close()
+        raise RuntimeError("This Python/DTLS setup does not expose a DTLS protocol constant.")
+
+    cert_reqs = ssl.CERT_REQUIRED if cafile else ssl.CERT_NONE
+    secure_socket = ssl.wrap_socket(
+        udp_socket,
+        server_side=True,
+        certfile=certfile,
+        keyfile=keyfile,
+        ca_certs=cafile,
+        cert_reqs=cert_reqs,
+        ssl_version=protocol,
+    )
+    secure_socket.bind((host, port))
+    return secure_socket
 
 app = Flask(__name__)
 CORS(app)
@@ -19,11 +63,26 @@ CORS(app)
 class DashboardServer:
     """Aggregates telemetry data for dashboard"""
     
-    def __init__(self, udp_port=5000, web_port=8080):
+    def __init__(
+        self,
+        udp_port=5000,
+        web_port=8080,
+        use_dtls=False,
+        certfile=None,
+        keyfile=None,
+        cafile=None,
+    ):
         self.udp_port = udp_port
         self.web_port = web_port
-        self.udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.udp_socket.bind(('0.0.0.0', udp_port))
+        self.use_dtls = use_dtls
+        self.udp_socket = create_dashboard_socket(
+            '0.0.0.0',
+            udp_port,
+            use_dtls=use_dtls,
+            certfile=certfile,
+            keyfile=keyfile,
+            cafile=cafile,
+        )
         
         # Store client data with time windows
         self.client_data = defaultdict(lambda: {
@@ -31,6 +90,14 @@ class DashboardServer:
             'packets_lost': 0,
             'last_sequence': -1,
             'metrics': deque(maxlen=100),  # Keep last 100 measurements
+            'cpu_sum': 0.0,
+            'cpu_min': None,
+            'cpu_max': None,
+            'cpu_count': 0,
+            'memory_sum': 0.0,
+            'memory_min': None,
+            'memory_max': None,
+            'memory_count': 0,
             'first_seen': time.time(),
             'last_seen': time.time(),
             'status': 'active'
@@ -80,6 +147,16 @@ class DashboardServer:
                     'memory': memory,
                     'sequence': sequence
                 })
+
+                client['cpu_sum'] += cpu
+                client['cpu_count'] += 1
+                client['cpu_min'] = cpu if client['cpu_min'] is None else min(client['cpu_min'], cpu)
+                client['cpu_max'] = cpu if client['cpu_max'] is None else max(client['cpu_max'], cpu)
+
+                client['memory_sum'] += memory
+                client['memory_count'] += 1
+                client['memory_min'] = memory if client['memory_min'] is None else min(client['memory_min'], memory)
+                client['memory_max'] = memory if client['memory_max'] is None else max(client['memory_max'], memory)
         
         except Exception as e:
             print(f"Error processing packet from {addr}: {e}")
@@ -97,7 +174,8 @@ class DashboardServer:
         stats_thread.start()
         
         print(f"Dashboard Server started")
-        print(f"  UDP Listener: 0.0.0.0:{self.udp_port}")
+        mode = "DTLS" if self.use_dtls else "UDP"
+        print(f"  {mode} Listener: 0.0.0.0:{self.udp_port}")
         print(f"  Web Dashboard: http://localhost:{self.web_port}")
     
     def _udp_listener(self):
@@ -121,8 +199,9 @@ class DashboardServer:
                 
                 total_packets = sum(c['packets_received'] for c in self.client_data.values())
                 total_loss = sum(c['packets_lost'] for c in self.client_data.values())
-                avg_cpu = sum(c['metrics'][-1]['cpu'] if c['metrics'] else 0 
-                             for c in self.client_data.values()) / max(1, len(self.client_data))
+                cpu_sum = sum(c['cpu_sum'] for c in self.client_data.values())
+                cpu_count = sum(c['cpu_count'] for c in self.client_data.values())
+                avg_cpu = (cpu_sum / cpu_count) if cpu_count else 0
                 
                 self.stats_history.append({
                     'timestamp': datetime.now().isoformat(),
@@ -141,6 +220,8 @@ class DashboardServer:
             for client_id, data in self.client_data.items():
                 last_metric = data['metrics'][-1] if data['metrics'] else None
                 uptime = now - data['first_seen']
+                cpu_avg = (data['cpu_sum'] / data['cpu_count']) if data['cpu_count'] else 0.0
+                memory_avg = (data['memory_sum'] / data['memory_count']) if data['memory_count'] else 0.0
                 
                 loss_rate = 0
                 total = data['packets_received'] + data['packets_lost']
@@ -157,6 +238,12 @@ class DashboardServer:
                     'last_seen': datetime.fromtimestamp(data['last_seen']).isoformat(),
                     'current_cpu': last_metric['cpu'] if last_metric else 0,
                     'current_memory': last_metric['memory'] if last_metric else 0,
+                    'cpu_min': data['cpu_min'] if data['cpu_min'] is not None else 0.0,
+                    'cpu_max': data['cpu_max'] if data['cpu_max'] is not None else 0.0,
+                    'cpu_avg': cpu_avg,
+                    'memory_min': data['memory_min'] if data['memory_min'] is not None else 0.0,
+                    'memory_max': data['memory_max'] if data['memory_max'] is not None else 0.0,
+                    'memory_avg': memory_avg,
                 })
             
             total_packets = sum(c['packets_received'] for c in clients)
@@ -164,6 +251,15 @@ class DashboardServer:
             overall_loss_rate = 0
             if total_packets + total_loss > 0:
                 overall_loss_rate = (total_loss / (total_packets + total_loss)) * 100
+
+            cpu_values = [m['cpu'] for c in self.client_data.values() for m in c['metrics']]
+            memory_values = [m['memory'] for c in self.client_data.values() for m in c['metrics']]
+            cpu_min = min(cpu_values) if cpu_values else 0.0
+            cpu_max = max(cpu_values) if cpu_values else 0.0
+            cpu_avg = (sum(cpu_values) / len(cpu_values)) if cpu_values else 0.0
+            memory_min = min(memory_values) if memory_values else 0.0
+            memory_max = max(memory_values) if memory_values else 0.0
+            memory_avg = (sum(memory_values) / len(memory_values)) if memory_values else 0.0
             
             return {
                 'clients': clients,
@@ -172,8 +268,12 @@ class DashboardServer:
                     'total_packets': total_packets,
                     'total_loss': total_loss,
                     'loss_rate': f"{overall_loss_rate:.2f}%",
-                    'avg_cpu': f"{sum(c['current_cpu'] for c in clients) / max(1, len(clients)):.1f}%",
-                    'avg_memory': f"{sum(c['current_memory'] for c in clients) / max(1, len(clients)):.1f}%"
+                    'avg_cpu': f"{cpu_avg:.1f}%",
+                    'avg_memory': f"{memory_avg:.1f}%",
+                    'min_cpu': f"{cpu_min:.1f}%",
+                    'max_cpu': f"{cpu_max:.1f}%",
+                    'min_memory': f"{memory_min:.1f}%",
+                    'max_memory': f"{memory_max:.1f}%"
                 },
                 'timestamp': datetime.now().isoformat()
             }
@@ -334,5 +434,26 @@ def api_status():
         })
 
 if __name__ == '__main__':
-    init_dashboard(udp_port=5000, web_port=8080)
-    app.run(host='0.0.0.0', port=8080, debug=False)
+    parser = argparse.ArgumentParser(description='Telemetry Dashboard Server')
+    parser.add_argument('--udp-port', type=int, default=5000, help='UDP/DTLS telemetry port')
+    parser.add_argument('--web-port', type=int, default=8080, help='Web dashboard port')
+    parser.add_argument('--dtls', action='store_true', help='Enable DTLS for telemetry listener')
+    parser.add_argument('--certfile', default=None, help='Server certificate PEM file (required for DTLS)')
+    parser.add_argument('--keyfile', default=None, help='Server private key PEM file (required for DTLS)')
+    parser.add_argument('--cafile', default=None, help='CA certificate file to verify client certificates')
+    args = parser.parse_args()
+
+    try:
+        dashboard = DashboardServer(
+            udp_port=args.udp_port,
+            web_port=args.web_port,
+            use_dtls=args.dtls,
+            certfile=args.certfile,
+            keyfile=args.keyfile,
+            cafile=args.cafile,
+        )
+    except RuntimeError as exc:
+        print(f"Startup error: {exc}")
+    else:
+        dashboard.start()
+        app.run(host='0.0.0.0', port=args.web_port, debug=False)

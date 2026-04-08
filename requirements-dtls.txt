@@ -1,0 +1,6 @@
+# Optional DTLS dependencies
+# NOTE: PyPI dtls packages are currently unreliable on Python 3.14 on Windows.
+# Keep this file separate so base installation remains stable.
+#
+# If you have a DTLS-capable environment, install your compatible package manually,
+# then run client/server with --dtls flags.

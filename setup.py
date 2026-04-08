@@ -9,20 +9,24 @@ import os
 
 def check_python_version():
     """Check Python version"""
-    if sys.version_info < (3, 6):
-        print("❌ Python 3.6+ required")
+    if sys.version_info < (3, 9):
+        print("❌ Python 3.9+ required")
         return False
     print(f"✓ Python {sys.version.split()[0]}")
     return True
 
 def check_dependencies():
     """Check if required packages are installed"""
-    required = ['psutil', 'flask', 'flask_cors']
+    required = {
+        'psutil': 'psutil',
+        'flask': 'flask',
+        'flask_cors': 'flask_cors',
+    }
     missing = []
     
-    for package in required:
+    for package, import_name in required.items():
         try:
-            __import__(package.replace('_', '-'))
+            __import__(import_name)
             print(f"✓ {package}")
         except ImportError:
             print(f"✗ {package} - MISSING")

@@ -6,21 +6,55 @@ import psutil
 import os
 
 class ScalabilityTester:
-    def __init__(self, server_host, server_port, num_clients, packet_rate, packet_loss):
+    def __init__(
+        self,
+        server_host,
+        server_port,
+        num_clients,
+        packet_rate,
+        packet_loss,
+        use_dtls=False,
+        certfile=None,
+        keyfile=None,
+        cafile=None,
+        insecure=False,
+    ):
         """Initialize scalability tester"""
         self.server_host = server_host
         self.server_port = server_port
-        self.num_clients = num_clients
+        self.num_clients = 2
         self.packet_rate = packet_rate
         self.packet_loss = packet_loss
+        self.use_dtls = use_dtls
+        self.certfile = certfile
+        self.keyfile = keyfile
+        self.cafile = cafile
+        self.insecure = insecure
         self.client_processes = []
         self.start_time = None
+
+        if num_clients != 2:
+            print(f"Requested {num_clients} clients, but this test is fixed to 2 clients.")
+
+        if self.use_dtls and (not self.certfile or not self.keyfile):
+            raise ValueError("DTLS mode requires --certfile and --keyfile.")
         
     def start_server(self):
         """Start the telemetry server"""
         print(f"Starting telemetry server on {self.server_host}:{self.server_port}...")
+        server_cmd = [
+            sys.executable,
+            'telemetry_server.py',
+            '--host', self.server_host,
+            '--port', str(self.server_port),
+        ]
+        if self.use_dtls:
+            server_cmd.extend(['--dtls', '--certfile', self.certfile, '--keyfile', self.keyfile])
+            if self.cafile:
+                server_cmd.extend(['--cafile', self.cafile])
+
         self.server_process = subprocess.Popen(
-            [sys.executable, 'telemetry_server.py'],
+            server_cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE
         )
@@ -41,6 +75,13 @@ class ScalabilityTester:
                 '--rate', str(self.packet_rate),
                 '--loss', str(self.packet_loss)
             ]
+
+            if self.use_dtls:
+                cmd.append('--dtls')
+                if self.cafile:
+                    cmd.extend(['--cafile', self.cafile])
+                if self.insecure:
+                    cmd.append('--insecure')
             
             process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.client_processes.append(process)
@@ -91,6 +132,7 @@ class ScalabilityTester:
         print(f"  Packet Rate: {self.packet_rate} pps per client")
         print(f"  Total Rate: ~{self.num_clients * self.packet_rate} pps")
         print(f"  Packet Loss: {self.packet_loss}%")
+        print(f"  Protocol: {'DTLS' if self.use_dtls else 'UDP'}")
         print(f"  Duration: {duration}s")
         print()
         
@@ -141,10 +183,15 @@ def main():
     parser = argparse.ArgumentParser(description='Telemetry System Scalability Tester')
     parser.add_argument('--server', default='127.0.0.1', help='Server host (default: 127.0.0.1)')
     parser.add_argument('--port', type=int, default=5000, help='Server port (default: 5000)')
-    parser.add_argument('--clients', type=int, default=10, help='Number of clients (default: 10)')
+    parser.add_argument('--clients', type=int, default=2, help='Number of clients (fixed to 2 for this scenario)')
     parser.add_argument('--rate', type=int, default=100, help='Packets per second per client (default: 100)')
     parser.add_argument('--loss', type=float, default=0, help='Packet loss % (default: 0)')
     parser.add_argument('--duration', type=int, default=60, help='Test duration in seconds (default: 60)')
+    parser.add_argument('--dtls', action='store_true', help='Use DTLS for secure client/server communication')
+    parser.add_argument('--certfile', default=None, help='Server certificate PEM file (required for DTLS)')
+    parser.add_argument('--keyfile', default=None, help='Server private key PEM file (required for DTLS)')
+    parser.add_argument('--cafile', default=None, help='CA certificate file for DTLS server validation')
+    parser.add_argument('--insecure', action='store_true', help='Disable DTLS certificate validation in clients')
     
     args = parser.parse_args()
     
@@ -153,7 +200,12 @@ def main():
         server_port=args.port,
         num_clients=args.clients,
         packet_rate=args.rate,
-        packet_loss=args.loss
+        packet_loss=args.loss,
+        use_dtls=args.dtls,
+        certfile=args.certfile,
+        keyfile=args.keyfile,
+        cafile=args.cafile,
+        insecure=args.insecure,
     )
     
     tester.run(duration=args.duration)

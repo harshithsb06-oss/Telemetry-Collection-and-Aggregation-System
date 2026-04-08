@@ -1,0 +1,2 @@
+timestamp,num_clients,packet_rate,total_expected_rate,duration,total_expected_packets,packet_loss,status
+2026-03-28T22:20:16.578624,5,10,50,30,1500,0,interrupted

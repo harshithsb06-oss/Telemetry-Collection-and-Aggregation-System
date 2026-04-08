@@ -23,6 +23,9 @@ class PerformanceEvaluator:
             'packet_loss': packet_loss,
             'total_expected_packets': num_clients * packet_rate * duration
         }
+
+        server_proc = None
+        client_procs = []
         
         print(f"\n{'='*70}")
         print(f"Performance Test")
@@ -44,7 +47,6 @@ class PerformanceEvaluator:
         
         # Start clients
         print("Starting clients...")
-        client_procs = []
         for i in range(num_clients):
             cmd = [
                 sys.executable, 'telemetry_client.py',
@@ -58,27 +60,42 @@ class PerformanceEvaluator:
             client_procs.append(proc)
             time.sleep(0.01)
         
-        # Run test
-        print(f"Running test for {duration} seconds...")
-        time.sleep(duration)
-        
-        # Cleanup
-        print("Stopping clients...")
-        for proc in client_procs:
-            try:
-                proc.terminate()
-                proc.wait(timeout=2)
-            except:
-                proc.kill()
-        
-        print("Stopping server...")
         try:
-            server_proc.terminate()
-            server_proc.wait(timeout=2)
-        except:
-            server_proc.kill()
-        
-        test_config['status'] = 'completed'
+            # Run test
+            print(f"Running test for {duration} seconds...")
+            end_time = time.time() + duration
+            while time.time() < end_time:
+                remaining = end_time - time.time()
+                time.sleep(min(1, max(0, remaining)))
+
+            test_config['status'] = 'completed'
+        except KeyboardInterrupt:
+            print("\nTest interrupted by user.")
+            test_config['status'] = 'interrupted'
+        finally:
+            # Cleanup
+            print("Stopping clients...")
+            for proc in client_procs:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+
+            print("Stopping server...")
+            if server_proc is not None:
+                try:
+                    server_proc.terminate()
+                    server_proc.wait(timeout=2)
+                except Exception:
+                    try:
+                        server_proc.kill()
+                    except Exception:
+                        pass
+
         self.results.append(test_config)
         
         return test_config
@@ -171,21 +188,24 @@ def main():
     
     evaluator = PerformanceEvaluator(args.server, args.port)
     
-    if args.test == 'single':
-        evaluator.run_test(args.clients, args.rate, args.duration)
-    elif args.test == 'stress':
-        evaluator.run_stress_test(max_clients=50)
-    elif args.test == 'throughput':
-        evaluator.run_throughput_test(num_clients=args.clients)
-    elif args.test == 'loss':
-        evaluator.run_loss_tolerance_test(num_clients=args.clients)
-    elif args.test == 'all':
-        evaluator.run_throughput_test(num_clients=5)
-        evaluator.run_stress_test(max_clients=50)
-        evaluator.run_loss_tolerance_test(num_clients=10)
-    
-    evaluator.print_summary()
-    evaluator.save_results()
+    try:
+        if args.test == 'single':
+            evaluator.run_test(args.clients, args.rate, args.duration)
+        elif args.test == 'stress':
+            evaluator.run_stress_test(max_clients=50)
+        elif args.test == 'throughput':
+            evaluator.run_throughput_test(num_clients=args.clients)
+        elif args.test == 'loss':
+            evaluator.run_loss_tolerance_test(num_clients=args.clients)
+        elif args.test == 'all':
+            evaluator.run_throughput_test(num_clients=5)
+            evaluator.run_stress_test(max_clients=50)
+            evaluator.run_loss_tolerance_test(num_clients=10)
+    except KeyboardInterrupt:
+        print("\nEvaluation interrupted by user. Saving collected results so far...")
+    finally:
+        evaluator.print_summary()
+        evaluator.save_results()
 
 if __name__ == '__main__':
     main()

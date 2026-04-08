@@ -14,7 +14,8 @@ A distributed UDP-based telemetry system with a central server and multiple clie
   - Click-and-view detailed client history
 - **Sequence Tracking**: Monitor packet sequences from each client
 - **Loss Detection**: Detect and track packet loss with detailed statistics
-- **Data Aggregation**: Aggregate telemetry metrics with throughput calculation
+- **Data Aggregation**: Aggregate telemetry metrics with min/max/avg calculations
+- **Secure UDP Option**: DTLS support for encrypted telemetry transport
 - **Real-time Monitoring**: Live statistics printed at fixed intervals
 - **Scalability Testing**: Test system with varying numbers of clients
 - **Performance Evaluation**: Comprehensive performance benchmarking
@@ -58,12 +59,20 @@ A distributed UDP-based telemetry system with a central server and multiple clie
 pip install -r requirements.txt
 ```
 
+DTLS dependencies are optional and environment-specific. Base installation intentionally excludes DTLS packages to avoid pip failures on unsupported Python versions/platforms.
+
 ## Usage
 
 ### 1. Start the Server
 
 ```bash
 python telemetry_server.py
+```
+
+DTLS mode:
+
+```bash
+python telemetry_server.py --dtls --certfile certs/server-cert.pem --keyfile certs/server-key.pem
 ```
 
 Output:
@@ -128,6 +137,9 @@ python telemetry_client.py --server 127.0.0.1 --id client_2 --rate 50 --loss 5
 
 # Client 3 - 200 pps
 python telemetry_client.py --server 127.0.0.1 --id client_3 --rate 200
+
+# DTLS client (requires a compatible DTLS backend in your Python environment)
+python telemetry_client.py --server 127.0.0.1 --port 5000 --dtls --cafile certs/ca-cert.pem
 ```
 
 #### Client Options
@@ -138,14 +150,17 @@ python telemetry_client.py --server 127.0.0.1 --id client_3 --rate 200
 --id CLIENT_ID    Unique client identifier (default: client_1)
 --rate RATE       Packets per second (default: 100)
 --loss LOSS%      Simulated packet loss 0-100% (default: 0)
+--dtls           Use DTLS instead of plain UDP
+--cafile FILE    CA certificate file for server certificate validation
+--insecure       Disable DTLS certificate validation (testing only)
 ```
 
 ### 4. Scalability Testing
 
-Test system with 20 clients at 100 pps each for 60 seconds:
+Scalability test is configured to run with exactly 2 clients:
 
 ```bash
-python scalability_tester.py --clients 20 --rate 100 --duration 60
+python scalability_tester.py --clients 2 --rate 100 --duration 60
 ```
 
 #### Scalability Tester Options
@@ -153,8 +168,9 @@ python scalability_tester.py --clients 20 --rate 100 --duration 60
 ```
 --server HOST       Server hostname (default: 127.0.0.1)
 --port PORT         Server UDP port (default: 5000)
---clients N         Number of clients to spawn (default: 10)
+--clients N         Number of clients (fixed to 2 in this scenario)
 --rate PPS          Packets per second per client (default: 100)
+--dtls              Use DTLS for secure communication
 ```
 
 ### 5. Performance Evaluation
@@ -295,7 +311,7 @@ python telemetry_client.py --server <server_ip>
 
 ## System Requirements
 
-- Python 3.6+
+- Python 3.9+
 - psutil library (for system monitoring)
 - Flask and Flask-CORS (for dashboard)
 - UDP port 5000 (configurable)
